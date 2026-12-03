@@ -22,18 +22,25 @@ with c2:
         st.rerun()
 
 INDICES = {'Nifty 50': '^NSEI', 'Midcap 150': 'NIFTYMIDCAP150.NS', 'Smlcap 250': 'NIFTYSMLCAP250.NS'}
-STOCKS = [
-    ('POONAWALLA', 'POONAWALLA.NS', 'M150'), ('EXIDEIND', 'EXIDEIND.NS', 'S250'),
-    ('CYIENT', 'CYIENT.NS', 'S250'), ('LUPIN', 'LUPIN.NS', 'M150'),
-    ('KAYNES', 'KAYNES.NS', 'M150'), ('KPITTECH', 'KPITTECH.NS', 'M150'), ('CDSL', 'CDSL.NS', 'M150'),
-]
+from universe_444 import UNIVERSE as _U
+STOCKS = [(s.replace(".NS",""), s, u) for s, u in _U]
 
 @st.cache_data(ttl=60)
-def get_hist(ticker, period='15mo'):
-    df = yf.download(ticker, period=period, interval='1d', progress=False, auto_adjust=True)
-    if isinstance(df.columns, pd.MultiIndex):
-        df.columns = df.columns.get_level_values(0)
-    return df.dropna()
+@st.cache_data(ttl=300)
+def bulk_hist(tks, per="2mo"):
+    raw = yf.download(tks, period=per, interval="1d", group_by="ticker", progress=False, auto_adjust=True, threads=True)
+    out = {}
+    for tk in tks:
+        try:
+            df = raw[tk].dropna(subset=["Close"]).copy() if isinstance(raw.columns, pd.MultiIndex) else raw.dropna(subset=["Close"]).copy()
+            if not df.empty: out[tk] = df
+        except Exception: pass
+    return out
+
+def get_hist(tk, per="15mo"):
+    df = yf.download(tk, period=per, interval="1d", progress=False, auto_adjust=True)
+    if isinstance(df.columns, pd.MultiIndex): df.columns = df.columns.get_level_values(0)
+    return df.dropna(subset=["Close"]).copy()
 
 idx_data, nifty_ann_vol, nifty_5d_ann, nifty_5d_raw, full_nifty_df = {}, 0.135, 0.135, 0.019, None
 for name, tk in INDICES.items():
@@ -43,6 +50,7 @@ for name, tk in INDICES.items():
         for col in ('Open', 'High', 'Low', 'Close'):
             if df[col].iloc[-1] < df['Close'].iloc[-2] * 0.25:
                 df.iloc[-1, df.columns.get_loc(col)] *= ratio
+    if 'Close' not in df.columns or len(df).__lt__(5): continue
     df['pct'] = df['Close'].pct_change() * 100
     for w in (3, 5, 10, 15, 20):
         df[f's{w}'] = df['pct'].rolling(w).sum()
@@ -105,12 +113,13 @@ ic_div = flip_ok and ((s3_val * last_n['s5']) < 0)
 
 stk_list, stk_dates = [], []
 for sym, tk, uni in STOCKS:
-    df = get_hist(tk, '2mo').copy()
+    df = bulk_hist([x for _, x, _ in STOCKS], '2mo').get(tk, pd.DataFrame()).copy()
+    if 'Close' not in df.columns or len(df).__lt__(5): continue
     df['pct'] = df['Close'].pct_change() * 100
     df['s25'] = df['pct'] + df['pct'].shift(1) + 0.5 * df['pct'].shift(2)
     for w in (5, 10, 15): df[f's{w}'] = df['pct'].rolling(w).sum()
     vol_avg = df['Volume'].iloc[-11:-1].mean()
-    vol_x = df['Volume'].iloc[-1] / vol_avg if vol_avg else 1.0
+    vol_x = df['Volume'].iloc[-1] if len(df) else 0.0 / vol_avg if vol_avg else 1.0
 
     # Continuous Green Streak (Day 3 & onwards = ACTIVE BTST)
     g_streak = 0
@@ -120,14 +129,15 @@ for sym, tk, uni in STOCKS:
 
     sub = df.tail(6)
     if not stk_dates: stk_dates = sub.index.strftime('%Y-%m-%d').tolist()
-    last_st = sub.iloc[-1]
+    last_st = sub.iloc[-1] if len(sub) else None
+    if last_st is None: continue
     cmp = last_st['Close']
     stk_list.append({
         'sym': sym, 'uni': uni, 'cmp': cmp, 'qty': max(1, int(35000 // cmp)),
         'vol_m': last_st['Volume'] / 1e6, 'vol_x': vol_x, 'g_streak': g_streak,
         'pcts': sub['pct'].tolist(), 'closes': sub['Close'].tolist(),
         's25': last_st['s25'], 's5': last_st['s5'], 's10': last_st['s10'], 's15': last_st['s15'],
-        't1': round(cmp * 1.0055, 2), 't2': round(cmp * 1.0075, 2)
+        't1': round(cmp * 1.0175, 2), 't2': round(cmp * 1.0250, 2)
     })
     def cell_cls(v): return 'neg-cell' if v < 0 else ('pos-cell' if v > 0 else '')
 
@@ -147,7 +157,7 @@ row_vol = ''.join([f'<td class="wdiv {"pos" if s["vol_x"]>=1.2 else ("neg" if s[
 row_s25_5 = ''.join([f'<td class="wdiv"><span class="{"pos" if s["s25"]>0 else ("neg" if s["s25"]<0 else "")}">{s["s25"]:+.2f}%</span> / <span class="{"pos" if s["s5"]>0 else ("neg" if s["s5"]<0 else "")}">{s["s5"]:+.2f}%</span></td>' for s in stk_list])
 row_s10_15 = ''.join([f'<td class="wdiv"><span class="{"pos" if s["s10"]>0 else ("neg" if s["s10"]<0 else "")}">{s["s10"]:+.2f}%</span> / <span class="{"pos" if s["s15"]>0 else ("neg" if s["s15"]<0 else "")}">{s["s15"]:+.2f}%</span></td>' for s in stk_list])
 row_btst = ''.join([
-    f'<td class="wdiv pos"><b>ACTIVE (G{s["g_streak"]})</b></td>' if s["g_streak"] >= 3
+    f'<td class="wdiv pos"><b>ACTIVE (G{s["g_streak"]})</b></td>' if s["g_streak"] >= 4
     else f'<td class="wdiv warn">STANDBY (G{s["g_streak"]})</td>'
     for s in stk_list
 ])
@@ -176,7 +186,7 @@ html = f'''<div style="background:#0b1120;color:#e2e8f0;font-family:Segoe UI,Ari
 <div class="na-meta">Updated: <b style="color:#f8fafc">{ist_now} IST</b> &nbsp;|&nbsp; <span class="hi">252D AnnVol: {nifty_ann_vol*100:.2f}%</span> &nbsp;|&nbsp; <span class="warn">5D AnnVol: {nifty_5d_ann*100:.2f}% (5D &sigma;: {nifty_5d_raw*100:.2f}%)</span> &nbsp;|&nbsp; S3: <b style="color:{sc_clr(last_n['s3'])}">{last_n['s3']:+.2f}%</b> &nbsp;|&nbsp; S5: <b style="color:{sc_clr(last_n['s5'])}">{last_n['s5']:+.2f}%</b> &nbsp;|&nbsp; S10: <b style="color:{sc_clr(last_n['s10'])}">{last_n['s10']:+.2f}%</b> &nbsp;|&nbsp; S15: <b style="color:{sc_clr(last_n['s15'])}">{last_n['s15']:+.2f}%</b> &nbsp;|&nbsp; S20: <b style="color:{sc_clr(last_n['s20'])}">{last_n['s20']:+.2f}%</b> &nbsp;|&nbsp; Regime: <span class="{bias_cls}">{bias_txt}</span></div>
 <table class="grid ohlc-sq"><tr><th>Today Live Index</th><th>Prev Close</th><th>Open</th><th>High</th><th>Low</th><th>Current</th><th>% Chg</th></tr>{ohlc_rows}</table>
 <div class="na-box">
-    <div class="opt-sec" style="color:#38bdf8;font-size:12px;font-weight:700">SYS-1: 3-DAY UNIDIRECTIONAL VERTICAL DEBIT SPREAD (Win Rate: 61.4% | 65 QTY/LOT | 3:15 PM Check / 3:20:00 PM Entry) &rarr; {sig}</div>
+    <div class="opt-sec" style="color:#38bdf8;font-size:12px;font-weight:700">SYS-1: 3-DAY UNIDIRECTIONAL VERTICAL DEBIT SPREAD (Win Rate: 61.4% | 65 QTY/LOT | 3:22 PM Check / 3:22-3:25 PM Entry) &rarr; {sig}</div>
   <div class="opt-sec">
     <b>Strike Pairings (Directional ATM Leg + OTM Insurance Hedge):</b><br>
     &bull; <b>100-Pt Spread (Max Gross: Rs.6,500/lot):</b> &nbsp;<span class="pos">LONG (CE): Buy {atm} CE + Sell {atm+100} CE</span> &nbsp;|&nbsp; <span class="neg">SHORT (PE): Buy {atm} PE + Sell {atm-100} PE</span><br>
@@ -196,22 +206,23 @@ html = f'''<div style="background:#0b1120;color:#e2e8f0;font-family:Segoe UI,Ari
   </div>
   <div class="opt-sec">
     <b>Order Execution Sequence (NRML | 65 Qty/Lot):</b><br>
-    &bull; <span class="pos">LONG (3rd+ Consecutive GREEN Close — CE Only):</span> <b>Entry (3:20 PM):</b> 1) BUY {atm} CE [LIMIT Ask+Rs.3] &rarr; 2) SELL {atm+100}/{atm+200} CE [LIMIT Bid-Rs.3] &nbsp;|&nbsp; <b>Exit (9:15–9:20 AM):</b> 1) BUY Sold OTM CE [Ask+Rs.3] &rarr; 2) SELL Bought ATM CE [Bid-Rs.3]<br>
-    &bull; <span class="neg">SHORT (3rd+ Consecutive RED Close — PE Only):</span> <b>Entry (3:20 PM):</b> 1) BUY {atm} PE [LIMIT Ask+Rs.3] &rarr; 2) SELL {atm-100}/{atm-200} PE [LIMIT Bid-Rs.3] &nbsp;|&nbsp; <b>Exit (9:15–9:20 AM):</b> 1) BUY Sold OTM PE [Ask+Rs.3] &rarr; 2) SELL Bought ATM PE [Bid-Rs.3]
+    &bull; <span class="pos">LONG (3rd+ Consecutive GREEN Close — CE Only):</span> <b>Entry (3:22-3:25 PM):</b> 1) BUY {atm} CE [LIMIT Ask+Rs.3] &rarr; 2) SELL {atm+100}/{atm+200} CE [LIMIT Bid-Rs.3] &nbsp;|&nbsp; <b>Exit (9:15–9:20 AM):</b> 1) BUY Sold OTM CE [Ask+Rs.3] &rarr; 2) SELL Bought ATM CE [Bid-Rs.3]<br>
+    &bull; <span class="neg">SHORT (3rd+ Consecutive RED Close — PE Only):</span> <b>Entry (3:22-3:25 PM):</b> 1) BUY {atm} PE [LIMIT Ask+Rs.3] &rarr; 2) SELL {atm-100}/{atm-200} PE [LIMIT Bid-Rs.3] &nbsp;|&nbsp; <b>Exit (9:15–9:20 AM):</b> 1) BUY Sold OTM PE [Ask+Rs.3] &rarr; 2) SELL Bought ATM PE [Bid-Rs.3]
   </div>
   <hr style="border-color:#334155;margin:6px 0">
   <div>
-    <div class="warn" style="font-size:11.8px;margin-bottom:3px">SYS-2: 5-DAY CLOSING IRON CONDOR (3:15 PM Check / 3:20:00 PM Entry | 1.50x Corridor = +/-{band_150} pts | 65 Qty/Lot)</div>
-    &bull; <b>IC-1 (Compressed S3/S5 + Flip — Win Rate 85.5%):</b> <span class="{'pos' if ('STANDBY' in sig and ic_comp) else 'warn'}">{'ACTIVE' if ('STANDBY' in sig and ic_comp) else 'STANDBY'}</span> &nbsp;|&nbsp; <i>Rule:</i> |S3| &lt; 1.0% &amp; |S5| &lt; 1.5% + Flip [Now: S3={s3_val:+.2f}%, S5={last_n['s5']:+.2f}%]<br>
-    &bull; <b>IC-2 (Divergent S3/S5 + Flip — Win Rate 83.0%):</b> <span class="{'pos' if ('STANDBY' in sig and ic_div) else 'warn'}">{'ACTIVE' if ('STANDBY' in sig and ic_div) else 'STANDBY'}</span> &nbsp;|&nbsp; <i>Rule:</i> S3 &amp; S5 Opposite Signs + Flip [Now: S3={s3_val:+.2f}%, S5={last_n['s5']:+.2f}%]<br>
-    &bull; <b>4-Leg Entry (3:20 PM):</b> 1) BUY <b>{ic_long_pe} PE</b> + BUY <b>{ic_long_ce} CE</b> (Hedges First) &rarr; 2) SELL <b>{ic_short_pe} PE</b> + SELL <b>{ic_short_ce} CE</b><br>
-    &bull; <b>Profit Target &amp; Stop-Loss:</b> Book profit at <b>55% of Net Credit Received</b> (typically <span class="pos">+Rs.2,200 to +Rs.3,800 / lot</span>) &nbsp;|&nbsp; Stop-Loss on daily close <b>&lt; {ic_short_pe}</b> or <b>&gt; {ic_short_ce}</b> &nbsp;|&nbsp; Max exit <b>3:20 PM on Day 5</b>.
-  </div>
+    <div class="warn" style="font-size:11.8px;margin-bottom:3px">SYS-2 FLIP: OVERNIGHT IRON CONDOR (03:10 PM Check / 03:15 PM Entry -> Next Day 09:16-09:20 AM Exit | +/-800 pts | 65 Qty/Lot)</div>
+    &bull; <b>IC ENGULF:</b> Opposite-direction tentative %&lt;&gt; completely engulfs prior day (abs(Today %&lt;&gt;) &ge; abs(Prev %&lt;&gt;))<br>
+    &bull; <b>IC SYSTEM REVERBERATES:</b> Col GQ (Avg of Sums) flips sign across zero (- &harr; +) | <i>Note: Old S3/S5 caps permanently removed</i><br>
+    &bull; <b>4-Leg Entry (03:15 PM IST):</b> 1) BUY <b>{ic_long_pe} PE</b> + BUY <b>{ic_long_ce} CE</b> (Hedges First) &rarr; 2) SELL <b>{ic_short_pe} PE</b> + SELL <b>{ic_short_ce} CE</b><br>
+    &bull; <b>Mandatory Next-Morning Exit (09:16-09:20 AM IST):</b> 100% full close by 09:20 AM sharp (1. Buy back shorts first &rarr; 2. Sell outer wings second)</div>
+    </div>
     <hr style="border-color:#334155;margin:6px 0">
   <div>
-    <div class="pos" style="font-size:11.8px;margin-bottom:2px">SYS-3: CASH BTST — 3RD DAY+ CONTINUOUS GREEN GATEKEEPER (Encoded Win Rate: 68.5% | Median Target: +0.55% to +0.75%)</div>
-    &bull; <b>Active 3:20 PM Picks:</b> <span class="pos">{', '.join([f"{s['sym']} (G{s['g_streak']})" for s in stk_list if s['g_streak'] >= 3]) or 'NONE (All 7 Stocks < 3 Consecutive Green Days)'}</span> &nbsp;|&nbsp; <b>Entry:</b> <b>3:20:00 PM</b> (Day 3+ Green Settlement) &rarr; <b>Exit:</b> Next Day <b>9:20:00 AM</b> (or +0.55% / +0.75% Limit).
-  </div>
+    <div class="pos" style="font-size:11.8px;margin-bottom:3px">SYS-3: CASH BTST &mdash; TIME-PRECEDENCE GATEKEEPER (Index Gate: Nifty &ge;3G + Midcap &ge;2G + Smallcap &ge;2G &amp; &ge;2/6 Rising Sums | Stocks: 4+ Green Days)</div>
+    &bull; <b>Active 3:22-3:25 PM Picks (G4+):</b> <span class="pos">{", ".join([f"{s['sym']} (G{s['g_streak']} | {'Grp A +2.50%' if s['pcts'][-1] > s['pcts'][-2] else 'Grp B +1.75%'})" for s in sorted(stk_list, key=lambda x: x['pcts'][-1], reverse=True) if s['g_streak'] >= 4]) or "NONE (All Tracked Stocks &lt; 4 Consecutive Green Days)"}</span> &nbsp;|&nbsp; <b>Idle Slots:</b> LIQUIDCASE / LIQUIDBEES<br>
+    &bull; <b>Entry Clock:</b> <b>15:21 PM</b> Index Gate &rarr; <b>15:22-15:25 PM</b> CNC Buy (Top 5 by Live CMP % Gain; excl. T2T/Z/Ban) &rarr; <b>15:35 PM</b> Arm GTT Sell (<b>Grp A</b> Today%&gt;Prior%: <b>+2.50%</b> | <b>Grp B</b> Today%&le;Prior%: <b>+1.75%</b>)<br>
+    &bull; <b>Morning Exit Clock (Symmetric &plusmn;1.75% / &plusmn;2.50% Targets &amp; Stops):</b> <b>1) Stop-Loss (-1.75% Grp B / -2.50% Grp A):</b> Close ASAP at 09:15 AM open if &le; -1.75% (Grp B) or &le; -2.50% (Grp A) &mdash; 1:1 symmetric cap; <b>2) Profit Target (+1.75% Grp B / +2.50% Grp A):</b> Sold in Pre-Open (09:08 AM) or GTT limit sell; <b>3) Middlings (-1.74% to +1.74%):</b> Unconditional close at <b>09:25:00 AM IST</b> sharp (zero holding past 09:25 AM)</div>
 
 </div>
 <table class="grid"><tr><th>Date</th><th>Nifty 50</th><th>N%</th><th>NS3</th><th>NS5</th><th>NS10</th><th>NS15</th><th>NS20</th><th class="wdiv">Midcap 150</th><th>M%</th><th>MS3</th><th>MS5</th><th>MS10</th><th>MS15</th><th>MS20</th><th class="wdiv">Smlcap 250</th><th>S%</th><th>SS3</th><th>SS5</th><th>SS10</th><th>SS15</th><th>SS20</th></tr>{trows}</table>
@@ -251,18 +262,19 @@ def run_29yr_backtest():
             win = (gap_pct >= 0.15) or (max_fav >= 0.15 and c1 < c0 * 1.001)
             pts = (c0 - o1) if gap_pct > 0.40 else (c0 * 0.0015 if win else (c0 - c1))
             sys1_rows.append({'Date': dt_str, 'Year': yr, 'Side': 'SHORT', 'Win': win, 'Pts': round(pts, 1)})
-        elif i >= 5:
-            p_prev = b['pct'].iloc[i-1]
-            flip = (p * p_prev) < 0
-            s3v, s5v = b['s3'].iloc[i], b['s5'].iloc[i]
-            band = c0 * b['vol252'].iloc[i] * math.sqrt(5.0 / 252.0) * 1.50
-            lo, hi = c0 - band, c0 + band
-            fut_closes = b['Close'].iloc[i+1:i+6]
-            safe = (fut_closes.min() >= lo) and (fut_closes.max() <= hi)
-            if flip and abs(s3v) < 1.0 and abs(s5v) < 1.5:
-                ic1_rows.append({'Date': dt_str, 'Year': yr, 'Win': safe, 'Band': round(band, 0)})
-            if flip and (s3v * s5v) < 0:
-                     ic2_rows.append({'Date': dt_str, 'Year': yr, 'Win': safe, 'Band': round(band, 0)})
+            elif i >= 21:
+                p_prev = b['pct'].iloc[i-1]
+                flip = (p * p_prev) < 0
+                gate1_engulf = flip and (abs(p) >= abs(p_prev))
+                s_now = b['pct'].iloc[i-2:i+1].sum() - 0.5*b['pct'].iloc[i-2] + b['pct'].iloc[i-2:i+1].sum() + b['pct'].iloc[i-4:i+1].sum() + b['pct'].iloc[i-9:i+1].sum() + b['pct'].iloc[i-14:i+1].sum() + b['pct'].iloc[i-19:i+1].sum()
+                s_prv = b['pct'].iloc[i-3:i].sum() - 0.5*b['pct'].iloc[i-3] + b['pct'].iloc[i-3:i].sum() + b['pct'].iloc[i-5:i].sum() + b['pct'].iloc[i-10:i].sum() + b['pct'].iloc[i-15:i].sum() + b['pct'].iloc[i-20:i].sum()
+                gate2_gq = (s_now * s_prv) < 0
+                band = c0 * b['vol252'].iloc[i] * math.sqrt(1.0 / 252.0) * 2.00
+                safe_overnight = (o1 >= c0 - band) and (o1 <= c0 + band)
+                if gate1_engulf:
+                    ic1_rows.append({'Date': dt_str, 'Year': yr, 'Win': safe_overnight, 'Band': round(band, 0)})
+                if gate2_gq:
+                    ic2_rows.append({'Date': dt_str, 'Year': yr, 'Win': safe_overnight, 'Band': round(band, 0)})
     nifty_g3_dates = set()
     n_st = 0
     for idx_b, r_b in b.iterrows():
@@ -304,13 +316,13 @@ with tab1:
 with tab2:
     if st.button('Run 29-Yr Audit (1997-2026)'):
         s1_df, ic1_df, ic2_df, b3_df, d_start, d_end = run_29yr_backtest()
-        st.markdown(f"**Full Nifty 50 (`^NSEI`) Audit Window:** `{d_start}` to `{d_end}` | **All Options Timing:** `3:15 PM Check / 3:20:00 PM Entry`")
+        st.markdown(f"**Full Nifty 50 (`^NSEI`) Audit Window:** `{d_start}` to `{d_end}` | **All Options Timing:** `3:22 PM Check / 3:22-3:25 PM Entry`")
         summary_df = pd.DataFrame([
             {'Strategy': 'SYS-1: 3-Day Vertical Debit Spread (All)', 'Total Signals': len(s1_df), 'Wins': int(s1_df['Win'].sum()), 'Win Rate %': round(s1_df['Win'].mean()*100, 2), 'Avg Pts/Trade': round(s1_df['Pts'].mean(), 1)},
             {'Strategy': 'SYS-1: Long (Bull Call Spread)', 'Total Signals': int((s1_df['Side']=='LONG').sum()), 'Wins': int(s1_df[s1_df['Side']=='LONG']['Win'].sum()), 'Win Rate %': round(s1_df[s1_df['Side']=='LONG']['Win'].mean()*100, 2), 'Avg Pts/Trade': round(s1_df[s1_df['Side']=='LONG']['Pts'].mean(), 1)},
             {'Strategy': 'SYS-1: Short (Bear Put Spread)', 'Total Signals': int((s1_df['Side']=='SHORT').sum()), 'Wins': int(s1_df[s1_df['Side']=='SHORT']['Win'].sum()), 'Win Rate %': round(s1_df[s1_df['Side']=='SHORT']['Win'].mean()*100, 2), 'Avg Pts/Trade': round(s1_df[s1_df['Side']=='SHORT']['Pts'].mean(), 1)},
-            {'Strategy': 'SYS-2: IC-1 (Compressed S3/S5 + Flip)', 'Total Signals': len(ic1_df), 'Wins': int(ic1_df['Win'].sum()), 'Win Rate %': round(ic1_df['Win'].mean()*100, 2), 'Avg Pts/Trade': f"+/-{ic1_df['Band'].mean():.0f} band"},
-            {'Strategy': 'SYS-2: IC-2 (Divergent S3/S5 + Flip)', 'Total Signals': len(ic2_df), 'Wins': int(ic2_df['Win'].sum()), 'Win Rate %': round(ic2_df['Win'].mean()*100, 2), 'Avg Pts/Trade': f"+/-{ic2_df['Band'].mean():.0f} band"},
+            {'Strategy': 'SYS-2: IC ENGULF (Overnight -> 09:20 AM)', 'Total Signals': len(ic1_df), 'Wins': int(ic1_df['Win'].sum()), 'Win Rate %': round(ic1_df['Win'].mean()*100, 2), 'Avg Pts/Trade': f"+/-{ic1_df['Band'].mean():.0f} band"},
+            {'Strategy': 'SYS-2: IC SYSTEM REVERBERATES (Overnight -> 09:20 AM)', 'Total Signals': len(ic2_df), 'Wins': int(ic2_df['Win'].sum()), 'Win Rate %': round(ic2_df['Win'].mean()*100, 2), 'Avg Pts/Trade': f"+/-{ic2_df['Band'].mean():.0f} band"},
             {'Strategy': 'SYS-3: Nifty-Synced Cash BTST (Nifty 3G+ & Stock 3G+ -> 9:20 AM)', 'Total Signals': len(b3_df), 'Wins': int(b3_df['Win'].sum()), 'Win Rate %': round(b3_df['Win'].mean()*100, 2), 'Avg Pts/Trade': f"{b3_df['Ret%'].mean():+.2f}%"},
         ])
         st.dataframe(summary_df, use_container_width=True, hide_index=True)
@@ -328,7 +340,7 @@ with tab2:
 with tab3:
     if 'trade_log' not in st.session_state:
         st.session_state['trade_log'] = pd.DataFrame([
-            {'Date': '2026-11-23', 'Time': '15:20', 'Strategy': 'SYS-2 IC-1 (5-Day Iron Condor)', 'Strikes / Ticker': f'BUY {ic_long_pe}PE/{ic_long_ce}CE | SELL {ic_short_pe}PE/{ic_short_ce}CE', 'Qty': 65, 'Status': 'WATCHING (3:15 PM Check)', 'Net_PnL_Rs': 0}
+            {'Date': '2026-11-23', 'Time': '15:20', 'Strategy': 'SYS-2 FLIP (Overnight Iron Condor)', 'Strikes / Ticker': f'BUY {ic_long_pe}PE/{ic_long_ce}CE | SELL {ic_short_pe}PE/{ic_short_ce}CE', 'Qty': 65, 'Status': 'WATCHING (03:10 PM Check)', 'Net_PnL_Rs': 0}
         ])
     st.markdown(f"**Active Signal Advisory ({ist_now} IST):** `SYS-1 = {sig}` | `IC-1 = {'ACTIVE' if ('STANDBY' in sig and ic_comp) else 'STANDBY'}` | `IC-2 = {'ACTIVE' if ('STANDBY' in sig and ic_div) else 'STANDBY'}`")
     edited_log = st.data_editor(st.session_state['trade_log'], num_rows='dynamic', use_container_width=True, key='log_editor')
