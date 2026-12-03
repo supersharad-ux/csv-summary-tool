@@ -185,6 +185,49 @@ html = f'''<div style="background:#0b1120;color:#e2e8f0;font-family:Segoe UI,Ari
 <style>.na-meta{{background:#0f172a;border:1px solid #334155;border-radius:4px;padding:4px 7px;margin-bottom:5px;font-size:10.2px;color:#e2e8f0}}.na-box{{background:#111827;border:1px solid #334155;border-radius:5px;padding:8px 10px;margin-bottom:6px;font-size:11.2px;line-height:1.55;color:#f1f5f9}}.opt-sec{{margin-bottom:6px}}.pos{{color:#4ade80;font-weight:700}}.neg{{color:#f87171;font-weight:700}}.warn{{color:#fbbf24;font-weight:700}}.hi{{color:#38bdf8;font-weight:700}}.pos-cell{{color:#4ade80;background:rgba(74,222,128,0.10);font-weight:600}}.neg-cell{{color:#f87171;background:rgba(248,113,113,0.15);font-weight:600}}.tag{{color:#94a3b8;font-weight:400;font-size:8px}}table.grid{{width:100%;border-collapse:collapse;background:#111827;margin-bottom:5px;font-size:8.4px;color:#e2e8f0}}table.grid th,table.grid td{{padding:1.8px 3px;border-bottom:1px solid #1e293b;border-right:1px solid #1e293b;text-align:right;white-space:nowrap}}table.grid th{{background:#1e293b;color:#cbd5e1;text-align:center}}table.grid th:first-child,table.grid td:first-child{{text-align:left}}table.ohlc-sq{{width:auto;min-width:460px;border:1px solid #334155}}table.ohlc-sq th,table.ohlc-sq td{{padding:2px 8px;text-align:center}}table.ohlc-sq th:first-child,table.ohlc-sq td:first-child{{text-align:left;color:#38bdf8}}table.stk td{{text-align:center}}table.stk td:first-child{{text-align:left}}.wdiv{{border-left:1.5px solid #e2e8f0 !important}}.top-sep td{{border-bottom:1.5px solid #94a3b8 !important}}</style>
 <div class="na-meta">Updated: <b style="color:#f8fafc">{ist_now} IST</b> &nbsp;|&nbsp; <span class="hi">252D AnnVol: {nifty_ann_vol*100:.2f}%</span> &nbsp;|&nbsp; <span class="warn">5D AnnVol: {nifty_5d_ann*100:.2f}% (5D &sigma;: {nifty_5d_raw*100:.2f}%)</span> &nbsp;|&nbsp; S3: <b style="color:{sc_clr(last_n['s3'])}">{last_n['s3']:+.2f}%</b> &nbsp;|&nbsp; S5: <b style="color:{sc_clr(last_n['s5'])}">{last_n['s5']:+.2f}%</b> &nbsp;|&nbsp; S10: <b style="color:{sc_clr(last_n['s10'])}">{last_n['s10']:+.2f}%</b> &nbsp;|&nbsp; S15: <b style="color:{sc_clr(last_n['s15'])}">{last_n['s15']:+.2f}%</b> &nbsp;|&nbsp; S20: <b style="color:{sc_clr(last_n['s20'])}">{last_n['s20']:+.2f}%</b> &nbsp;|&nbsp; Regime: <span class="{bias_cls}">{bias_txt}</span></div>
 <table class="grid ohlc-sq"><tr><th>Today Live Index</th><th>Prev Close</th><th>Open</th><th>High</th><th>Low</th><th>Current</th><th>% Chg</th></tr>{ohlc_rows}</table>
+_nf = idx_data['Nifty 50'].copy()
+_nf['s25'] = _nf['pct'].rolling(3).sum() - 0.5*_nf['pct'].shift(2)
+_nf['gq'] = (_nf['s25'] + _nf['s3'] + _nf['s5'] + _nf['s10'] + _nf['s15'] + _nf['s20']) / 6.0
+_p0, _p1 = float(_nf['pct'].iloc[-1]), float(_nf['pct'].iloc[-2])
+_s25_0, _s25_1 = float(_nf['s25'].iloc[-1]), float(_nf['s25'].iloc[-2])
+_s3_0, _s3_1 = float(_nf['s3'].iloc[-1]), float(_nf['s3'].iloc[-2])
+_s5_0, _s5_1 = float(_nf['s5'].iloc[-1]), float(_nf['s5'].iloc[-2])
+_s15_0, _s15_1 = float(_nf['s15'].iloc[-1]), float(_nf['s15'].iloc[-2])
+_s20_0, _s20_1 = float(_nf['s20'].iloc[-1]), float(_nf['s20'].iloc[-2])
+_gq0, _gq1 = float(_nf['gq'].iloc[-1]), float(_nf['gq'].iloc[-2])
+_st = 0
+for _v in _nf['pct'].dropna(): _st = (_st + 1 if _v > 0 else 0) if _v > 0 else (_st - 1 if _v < 0 else 0)
+_ri = lambda a, b: (a > 0) and (a > b) and (int(a) == int(b))
+_fi = lambda a, b: (a < 0) and (a < b) and (int(a) == int(b))
+_r25, _r3, _r5 = _ri(_s25_0, _s25_1), _ri(_s3_0, _s3_1), _ri(_s5_0, _s5_1)
+_f25, _f3, _f5 = _fi(_s25_0, _s25_1), _fi(_s3_0, _s3_1), _fi(_s5_0, _s5_1)
+_sys14 = [
+    (1, 'GREEN (STAY)', 'IC ENGULF', 'Opposite-color flip where |Today %| >= |Prev %| -> Overnight Iron Condor (03:15 PM -> 09:20 AM)', '1,686 (58.1/yr)', '94.80%', ((_p0 * _p1) < 0) and (abs(_p0) >= abs(_p1))),
+    (2, 'GREEN (STAY)', 'L1. SYS-1: 3+ Green Days', 'Nifty closes Green 3+ consecutive days -> Write Bull Put Credit Spread', '1,267 (43.7/yr)', '95.19%', _st >= 3),
+    (3, 'GREEN (STAY)', 'IC SYSTEM REVERBERATES', 'Today %<> wave pulls Col GQ (6-sum avg) across zero (+ <-> -) -> Overnight Iron Condor', '858 (29.6/yr)', '95.20%', (_gq0 * _gq1) < 0),
+    (4, 'GREEN (STAY)', 'L2. SYS-1: 4+ Green Days', 'Nifty closes Green 4+ consecutive days -> Write Bull Put Credit Spread', '718 (24.8/yr)', '95.54%', _st >= 4),
+    (5, 'GREEN (STAY)', 'L5. S2.5 & S3 Rise + GQ > 0', 'Both S2.5 & S3 > 0, rising, same prior integer + Col GQ > 0 -> Bull Put Spread', '202 (7.0/yr)', '94.55%', _r25 and _r3 and (_gq0 > 0)),
+    (6, 'GREEN (STAY)', 'L3. ANOM-L', 'S2.5 & S3 or S3 & S5 rise inside same prior integer while PV < 0 or S15/S20 dips -> Bull Put Spread', '142 (4.9/yr)', '93.66%', ((_r25 and _r3) or (_r3 and _r5)) and ((_p0 < 0) or (_s15_0 < _s15_1) or (_s20_0 < _s20_1))),
+    (7, 'GREEN (STAY)', 'S5. S2.5 & S3 Fall + GQ < 0', 'Both S2.5 & S3 < 0, falling, same prior integer + Col GQ < 0 -> OTM Bear Call Spread', '108 (3.7/yr)', '88.89%', _f25 and _f3 and (_gq0 < 0)),
+    (8, 'GREEN (STAY)', 'S3. ANOM-S', 'Both S2.5 & S3 fall inside same prior integer while PV > 0 or S15/S20 ticks up -> OTM Bear Call Spread', '75 (2.6/yr)', '86.67%', _f25 and _f3 and ((_p0 > 0) or (_s15_0 > _s15_1) or (_s20_0 > _s20_1))),
+    (9, 'YELLOW (LET GO)', 'S1. SYS-1: 3+ Red Days', 'Unfiltered 3+ consecutive Red closes (Let Go - gaps UP against written Call at 09:15 AM)', '876 (30.2/yr)', '84.25%', _st <= -3),
+    (10, 'YELLOW (LET GO)', 'S6. Blow-Off Exhaustion', 'Nifty surges >= +1.50% in a single day (Let Go - gaps UP -0.114% next morning)', '738 (25.4/yr)', '84.55%', _p0 >= 1.50),
+    (11, 'YELLOW (LET GO)', 'L6. Crash Rebound', 'Nifty plunges <= -1.50% in a single day (Let Go - coin-flip 49.3% gap-up with crash risk)', '671 (23.1/yr)', '91.51%', _p0 <= -1.50),
+    (12, 'YELLOW (LET GO)', 'S2. SYS-1: 4+ Red Days', 'Unfiltered 4+ consecutive Red closes (Let Go - snap-backs gap UP -0.050% at 09:15 AM)', '458 (15.8/yr)', '83.62%', _st <= -4),
+    (13, 'YELLOW (LET GO)', 'L4. All 3 Rise (S2.5+S3+S5)', 'All 3 sums > 0, rising, same prior integer (Let Go - lower 85.71% win rate & tiny gap)', '42 (1.4/yr)', '85.71%', _r25 and _r3 and _r5),
+    (14, 'YELLOW (LET GO)', 'S4. All 3 Fall (S2.5+S3+S5)', 'All 3 sums < 0, falling, same prior integer (Let Go - small 24 sample & gaps mildly UP)', '24 (0.8/yr)', '83.33%', _f25 and _f3 and _f5)
+]
+_sys_rows = ''
+for _rk, _grp, _nm, _desc, _opp, _wr, _act in _sys14:
+    _bg = 'rgba(22,163,74,0.18)' if 'GREEN' in _grp else 'rgba(234,179,8,0.18)'
+    _fg = '#4ade80' if 'GREEN' in _grp else '#facc15'
+    _st_badge = f'<span style="background:{_fg};color:#0b1120;padding:1px 5px;border-radius:3px;font-weight:700">ACTIVE</span>' if _act else '<span style="color:#94a3b8">STANDBY</span>'
+    _sys_rows += f'<tr style="background:{_bg}"><td>{_rk}</td><td style="color:{_fg};font-weight:700">{_grp}</td><td style="font-weight:700;color:#f8fafc">{_nm}</td><td style="text-align:left;white-space:normal">{_desc}</td><td>{_opp}</td><td style="font-weight:700">{_wr}</td><td>{_st_badge}</td></tr>'
+try:
+    pd.DataFrame([{'Rank':r,'Status':g,'System':n,'Description':d,'Opportunities_29Yr':o,'Win_Rate_Pct':w,'Today_Signal':('ACTIVE' if a else 'STANDBY'),'Updated_IST':ist_now} for r,g,n,d,o,w,a in _sys14]).to_csv(r'D:\TradingAgent\Master_Sequential_Systems_Leaderboard.csv', index=False)
+except Exception:
+    pass
+html += f"""<div class="na-box"><div style="color:#4ade80;font-size:11.5px;font-weight:700;margin-bottom:4px">SEQUENTIAL 14-SYSTEM LEADERBOARD (8 GREEN FIRST &rarr; 6 YELLOW SECOND | SORTED BY OPPORTUNITIES &rarr; WIN %)</div><table class="grid"><tr><th>#</th><th>Status</th><th>System</th><th>System Description</th><th>29-Yr Opportunities</th><th>Win Rate %</th><th>Today Live</th></tr>{_sys_rows}</table></div>"""
 <div class="na-box">
     <div class="opt-sec" style="color:#38bdf8;font-size:12px;font-weight:700">SYS-1: 3-DAY UNIDIRECTIONAL VERTICAL DEBIT SPREAD (Win Rate: 61.4% | 65 QTY/LOT | 3:22 PM Check / 3:22-3:25 PM Entry) &rarr; {sig}</div>
   <div class="opt-sec">
